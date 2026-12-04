@@ -1,3 +1,5 @@
 target/
 *.cvm1
 *.casm
+__pycache__/
+*.pyc

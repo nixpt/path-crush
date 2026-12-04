@@ -1,0 +1,178 @@
+import path { join, normalize, dirname, basename, extension, stem, is_absolute, relative, split, components }
+import data.posixpath_cases as parity
+import crush_test { suite_new, suite_test, suite_run, assert_eq, assert_true, assert_false, deep_equal }
+
+// The ops that return a string. is_absolute, components and split are
+// dispatched separately so every branch of this function has one return type.
+fn apply_string(op, a, b) {
+    if op == "join" {
+        return join(a, b)
+    }
+    if op == "normalize" {
+        return normalize(a)
+    }
+    if op == "dirname" {
+        return dirname(a)
+    }
+    if op == "basename" {
+        return basename(a)
+    }
+    if op == "extension" {
+        return extension(a)
+    }
+    if op == "stem" {
+        return stem(a)
+    }
+    if op == "relative" {
+        return relative(a, b)
+    }
+    return ""
+}
+
+fn main() {
+    let s = suite_new("path.crush", "tests/test_path.crush")
+
+    suite_test(s, "join never normalizes and an absolute second half wins", || {
+        assert_eq(join("a", "b"), "a/b", "two segments")
+        assert_eq(join("a/", "b"), "a/b", "existing slash")
+        assert_eq(join("a//", "b"), "a//b", "join does not collapse")
+        assert_eq(join("a", "/b"), "/b", "absolute right side wins")
+        assert_eq(join("", "b"), "b", "empty left side")
+        assert_eq(join("a", ""), "a/", "empty right side keeps the slash")
+        assert_eq(join("", ""), "", "both empty")
+        assert_eq(join("/", ".."), "/..", "no resolution")
+    })
+
+    suite_test(s, "normalize collapses . // and ..", || {
+        assert_eq(normalize("/a//b/./c/.."), "/a/b", "mixed")
+        assert_eq(normalize("a/b/../c"), "a/c", "inner ..")
+        assert_eq(normalize("./a"), "a", "leading .")
+        assert_eq(normalize("."), ".", "dot")
+        assert_eq(normalize("./"), ".", "dot slash")
+        assert_eq(normalize("a/"), "a", "trailing slash goes")
+        assert_eq(normalize("/"), "/", "root")
+        assert_eq(normalize("///"), "/", "root with slashes")
+        assert_eq(normalize("/../a"), "/a", ".. at the root is dropped")
+        assert_eq(normalize("../a"), "../a", "leading .. on a relative path is kept")
+        assert_eq(normalize("a/../.."), "..", ".. past the start")
+        assert_eq(normalize("a.tar.gz"), "a.tar.gz", "dots inside a name")
+    })
+
+    suite_test(s, "dirname and basename follow posixpath.split", || {
+        assert_eq(dirname("/a/b"), "/a", "absolute")
+        assert_eq(dirname("/a"), "/", "one level below root")
+        assert_eq(dirname("a"), "", "bare name")
+        assert_eq(dirname(""), "", "empty")
+        assert_eq(dirname("/"), "/", "root")
+        assert_eq(dirname("a/b/"), "a/b", "trailing slash")
+        assert_eq(basename("/a/b"), "b", "absolute")
+        assert_eq(basename("a"), "a", "bare name")
+        assert_eq(basename("/a/b/"), "", "trailing slash leaves no base")
+        assert_eq(basename("/"), "", "root")
+        assert_eq(basename(""), "", "empty")
+    })
+
+    suite_test(s, "split keeps the raw head", || {
+        assert_eq(split("/a/b"), {"dir": "/a", "base": "b"}, "absolute")
+        assert_eq(split("a"), {"dir": "", "base": "a"}, "bare name")
+        assert_eq(split("/"), {"dir": "/", "base": ""}, "root")
+        assert_eq(split("a//b/"), {"dir": "a//b", "base": ""}, "no normalization")
+        assert_eq(split("a/./b"), {"dir": "a/.", "base": "b"}, "dot kept in the head")
+    })
+
+    suite_test(s, "extension and stem: dotfiles, double extensions, trailing dot", || {
+        assert_eq(extension("a.tar.gz"), ".gz", "last dot wins")
+        assert_eq(stem("a.tar.gz"), "a.tar", "stem keeps the earlier dot")
+        assert_eq(extension(".bashrc"), "", "leading dot is not an extension")
+        assert_eq(stem(".bashrc"), ".bashrc", "dotfile has no stem to remove")
+        assert_eq(extension("a."), ".", "trailing dot is an extension")
+        assert_eq(stem("a."), "a", "and is removed")
+        assert_eq(extension("a"), "", "no dot")
+        assert_eq(extension("d.d/f"), "", "a dot in a directory does not count")
+        assert_eq(extension("d.d/f.g"), ".g", "file dot after the separator")
+        assert_eq(extension("..a"), "", "only leading dots")
+        assert_eq(extension("a..b"), ".b", "double dot")
+    })
+
+    suite_test(s, "is_absolute looks at the first character", || {
+        assert_true(is_absolute("/"), "root")
+        assert_true(is_absolute("/a/b"), "absolute path")
+        assert_false(is_absolute(""), "empty")
+        assert_false(is_absolute("a"), "bare name")
+        assert_false(is_absolute("./a"), "dot relative")
+    })
+
+    suite_test(s, "components", || {
+        assert_eq(components("/a/b/"), ["/", "a", "b"], "absolute")
+        assert_eq(components("/"), ["/"], "root")
+        assert_eq(components(""), [], "empty")
+        assert_eq(components("a/./b"), ["a", "b"], "dot dropped")
+        assert_eq(components("a//b"), ["a", "b"], "repeated slash dropped")
+        assert_eq(components("a/../b"), ["a", "..", "b"], ".. kept")
+    })
+
+    suite_test(s, "relative walks up to the common parent", || {
+        assert_eq(relative("/a/b", "/a/b/c"), "c", "child")
+        assert_eq(relative("/a/b", "/a/b"), ".", "same path")
+        assert_eq(relative("/a/b/", "/a/b"), ".", "same path, trailing slash")
+        assert_eq(relative("/a/b", "/a"), "..", "parent")
+        assert_eq(relative("/a", "/b"), "../b", "sibling")
+        assert_eq(relative("/a/b", "/a/b/../c"), "../c", "unresolved .. in the target")
+        assert_eq(relative("/a/../b", "/b/c"), "c", ".. resolved first")
+        assert_eq(relative("a", "a/b"), "b", "relative pair")
+        assert_eq(relative("a/b", "a"), "..", "relative pair, up")
+        assert_eq(relative(".", "a"), "a", "from the current directory")
+        assert_eq(relative("a", "."), "..", "to the current directory")
+    })
+
+    suite_test(s, "documented differences from posixpath", || {
+        assert_eq(normalize(""), "", "posixpath.normpath('') is '.'")
+        assert_eq(normalize("//a"), "/a", "posixpath keeps a leading //")
+        assert_eq(dirname("//a"), "/", "posixpath.split gives '//'")
+        assert_eq(components("//a"), ["/", "a"], "pathlib gives ['//', 'a']")
+        assert_eq(relative("/a", "b"), "../b", "mixed absoluteness: the relative side is rooted at /")
+        assert_eq(relative("../a", "b"), "../../b", "leading .. stays a segment")
+        assert_eq(relative("a", ""), "..", "an empty path is treated as .")
+    })
+
+    suite_test(s, "Python posixpath parity: generated cases", || {
+        let rows = parity.cases()
+        assert_eq(len(rows), parity.count(), "case count")
+        assert_true(len(rows) >= 350, "a few hundred cases")
+        let bad = []
+        for i in 0..len(rows) {
+            let row = rows[i]
+            let a = row.args[0]
+            let b = ""
+            if len(row.args) > 1 {
+                b = row.args[1]
+            }
+            let call = row.op + "(" + str.join(row.args, ", ") + ")"
+            let same = false
+            let got = ""
+            if row.op == "is_absolute" {
+                let value = is_absolute(a)
+                same = deep_equal(value, row.expected)
+                got = conv.to_str(value)
+            } else if row.op == "components" {
+                let value = components(a)
+                same = deep_equal(value, row.expected)
+                got = json.stringify(value)
+            } else if row.op == "split" {
+                let value = split(a)
+                same = deep_equal(value, row.expected)
+                got = json.stringify(value)
+            } else {
+                let value = apply_string(row.op, a, b)
+                same = deep_equal(value, row.expected)
+                got = value
+            }
+            if not same {
+                bad.push(row.id + " " + call + ": expected " + json.stringify(row.expected) + ", got " + got)
+            }
+        }
+        assert_eq(bad, [], "rows where path-crush and posixpath disagree")
+    })
+
+    suite_run(s, "text", "")
+}

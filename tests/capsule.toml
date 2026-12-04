@@ -1,0 +1,19 @@
+[capsule]
+name        = "path-tests"
+version     = "0.1.0"
+description = "Test package for path-crush: the suite plus the Python posixpath parity table."
+entry       = "test_path.crush"
+language    = "crush"
+category    = "dev-tool"
+
+[capabilities]
+required = []
+
+[[dependencies]]
+name = "path"
+path = ".."
+
+[[dependencies]]
+name = "crush_test"
+git  = "https://github.com/nixpt/crush-test"
+tag  = "v0.1.1"

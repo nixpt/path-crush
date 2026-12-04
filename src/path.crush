@@ -1,0 +1,256 @@
+// ============================================================================
+// path.crush — Pure POSIX Path Manipulation (Zero Capabilities)
+// ============================================================================
+// Strings in, strings out. No filesystem access, no cwd, no globbing.
+//
+// API:
+//   join(a, b)            -> String      posixpath.join: b wins when absolute
+//   normalize(p)          -> String      collapse ".", "..", "//"
+//   dirname(p)            -> String
+//   basename(p)           -> String
+//   extension(p)          -> String      suffix with its dot: ".gz", "", "."
+//   stem(p)               -> String      path without the extension
+//   is_absolute(p)        -> Bool
+//   relative(from, to)    -> String      lexical relative path
+//   split(p)              -> {"dir": String, "base": String}
+//   components(p)         -> [String]    "/" first for an absolute path
+//
+// Semantics follow Python's posixpath (join, normpath, split, splitext), with
+// the deliberate differences listed in the README: normalize("") is "", and a
+// run of leading slashes is one root. Paths containing ".." are handled
+// lexically; nothing is resolved against a working directory.
+// ============================================================================
+
+fn last_slash(p) {
+    let i = str.len(p) - 1
+    while i >= 0 {
+        if str.char_at(p, i) == "/" {
+            return i
+        }
+        i = i - 1
+    }
+    return -1
+}
+
+fn all_slashes(text) {
+    let n = str.len(text)
+    if n == 0 {
+        return false
+    }
+    let i = 0
+    while i < n {
+        if str.char_at(text, i) != "/" {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+pub fn is_absolute(p) {
+    if str.len(p) == 0 {
+        return false
+    }
+    return str.char_at(p, 0) == "/"
+}
+
+pub fn join(a, b) {
+    if is_absolute(b) {
+        return b
+    }
+    if a == "" {
+        return b
+    }
+    if str.char_at(a, str.len(a) - 1) == "/" {
+        return a + b
+    }
+    return a + "/" + b
+}
+
+// posixpath.normpath, except that "" stays "" and a leading run of slashes is
+// a single root.
+pub fn normalize(p) {
+    let n = str.len(p)
+    if n == 0 {
+        return ""
+    }
+    let absolute = str.char_at(p, 0) == "/"
+    let comps = []
+    let i = 0
+    while i < n {
+        while i < n && str.char_at(p, i) == "/" {
+            i = i + 1
+        }
+        let start = i
+        while i < n && str.char_at(p, i) != "/" {
+            i = i + 1
+        }
+        if start < i {
+            let seg = str.substring(p, start, i)
+            if seg == ".." {
+                if len(comps) > 0 && comps[len(comps) - 1] != ".." {
+                    comps = comps[0:len(comps) - 1]
+                } else if not absolute {
+                    comps.push("..")
+                }
+            } else if seg != "." {
+                comps.push(seg)
+            }
+        }
+    }
+    let joined = str.join(comps, "/")
+    if absolute {
+        if joined == "" {
+            return "/"
+        }
+        return "/" + joined
+    }
+    if joined == "" {
+        return "."
+    }
+    return joined
+}
+
+// posixpath.split: the head keeps no trailing slash, except for the root.
+pub fn split(p) {
+    let n = str.len(p)
+    let cut = last_slash(p) + 1
+    let head = str.substring(p, 0, cut)
+    let tail = str.substring(p, cut, n)
+    if all_slashes(head) {
+        head = "/"
+    } else {
+        let h = str.len(head)
+        while h > 0 && str.char_at(head, h - 1) == "/" {
+            h = h - 1
+        }
+        head = str.substring(head, 0, h)
+    }
+    return {"dir": head, "base": tail}
+}
+
+pub fn dirname(p) {
+    return split(p).dir
+}
+
+pub fn basename(p) {
+    return split(p).base
+}
+
+// posixpath.splitext: a leading dot is part of the name, not an extension.
+pub fn splitext(p) {
+    let sep = last_slash(p)
+    let n = str.len(p)
+    let dot = -1
+    let i = n - 1
+    while i >= 0 {
+        if str.char_at(p, i) == "." {
+            dot = i
+            break
+        }
+        i = i - 1
+    }
+    if dot > sep {
+        let j = sep + 1
+        let found = false
+        while j < dot {
+            if str.char_at(p, j) != "." {
+                found = true
+                break
+            }
+            j = j + 1
+        }
+        if found {
+            return {"root": str.substring(p, 0, dot), "ext": str.substring(p, dot, n)}
+        }
+    }
+    return {"root": p, "ext": ""}
+}
+
+pub fn extension(p) {
+    return splitext(p).ext
+}
+
+pub fn stem(p) {
+    return splitext(p).root
+}
+
+// Normalized segments plus absoluteness; "." and "" have no segments.
+fn path_segments(p) {
+    let norm = normalize(p)
+    let absolute = norm != "" && str.char_at(norm, 0) == "/"
+    let segs = []
+    if norm == "" || norm == "." || norm == "/" {
+        return {"absolute": absolute, "segs": segs}
+    }
+    let body = norm
+    if absolute {
+        body = str.substring(norm, 1, str.len(norm))
+    }
+    let parts = str.split(body, "/")
+    for i in 0..len(parts) {
+        if parts[i] != "" {
+            segs.push(parts[i])
+        }
+    }
+    return {"absolute": absolute, "segs": segs}
+}
+
+// Lexical relative path, from `from` to `to`. When one side is absolute and the
+// other is not, the relative side is read as rooted at "/".
+pub fn relative(from, to) {
+    let f = path_segments(from)
+    let t = path_segments(to)
+    if f.absolute != t.absolute {
+        if not f.absolute {
+            f = path_segments("/" + from)
+        }
+        if not t.absolute {
+            t = path_segments("/" + to)
+        }
+    }
+    let fs = f.segs
+    let ts = t.segs
+    let common = 0
+    while common < len(fs) && common < len(ts) && fs[common] == ts[common] {
+        common = common + 1
+    }
+    let out = []
+    for i in common..len(fs) {
+        out.push("..")
+    }
+    for i in common..len(ts) {
+        out.push(ts[i])
+    }
+    if len(out) == 0 {
+        return "."
+    }
+    return str.join(out, "/")
+}
+
+// pathlib's parts: "/" first for an absolute path, "." dropped, ".." kept.
+pub fn components(p) {
+    let n = str.len(p)
+    let out = []
+    let absolute = n > 0 && str.char_at(p, 0) == "/"
+    if absolute {
+        out.push("/")
+    }
+    let i = 0
+    while i < n {
+        while i < n && str.char_at(p, i) == "/" {
+            i = i + 1
+        }
+        let start = i
+        while i < n && str.char_at(p, i) != "/" {
+            i = i + 1
+        }
+        if start < i {
+            let seg = str.substring(p, start, i)
+            if seg != "." {
+                out.push(seg)
+            }
+        }
+    }
+    return out
+}

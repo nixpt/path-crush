@@ -1,0 +1,11 @@
+[capsule]
+name        = "path"
+version     = "0.1.0"
+description = "Pure-Crush POSIX path manipulation (zero capabilities): join, normalize, dirname, basename, extension/stem, split, components and relative paths. Strings in, strings out."
+entry       = "src/path.crush"
+language    = "crush"
+category    = "library"
+
+[capabilities]
+required = []
+optional = []
