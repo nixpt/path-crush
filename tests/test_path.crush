@@ -125,6 +125,28 @@ fn main() {
         assert_eq(relative("a", "."), "..", "to the current directory")
     })
 
+    suite_test(s, "non-ASCII paths are indexed by character, not by byte", || {
+        assert_eq(join("über", "日本語.txt"), "über/日本語.txt", "join")
+        assert_eq(join("über/", "x"), "über/x", "trailing slash after multi-byte text")
+        assert_eq(join("🎉", "x"), "🎉/x", "emoji")
+        assert_eq(normalize("日本語//./a/../b"), "日本語/b", "normalize")
+        assert_eq(normalize("/über/日本語/.."), "/über", ".. after multi-byte segments")
+        assert_eq(normalize("#über"), "#über", "leading # is just a character")
+        assert_eq(dirname("/über/日本語/🎉.txt"), "/über/日本語", "dirname")
+        assert_eq(basename("/über/日本語/🎉.txt"), "🎉.txt", "basename")
+        assert_eq(basename("/über/🎉/"), "", "trailing slash after an emoji")
+        assert_eq(split("/über/🎉"), {"dir": "/über", "base": "🎉"}, "split")
+        assert_eq(extension("日本語/ファイル.tar.gz"), ".gz", "extension")
+        assert_eq(stem("日本語/ファイル.tar.gz"), "日本語/ファイル.tar", "stem")
+        assert_eq(extension("ü."), ".", "multi-byte name with a trailing dot")
+        assert_eq(components("über/日本語/🎉"), ["über", "日本語", "🎉"], "components")
+        assert_eq(components("/über/🙂🙂/f"), ["/", "über", "🙂🙂", "f"], "components, absolute")
+        assert_eq(relative("/über/日本語", "/über/日本語/🎉"), "🎉", "relative")
+        assert_eq(relative("/über", "/日本語"), "../日本語", "relative across multi-byte names")
+        assert_true(is_absolute("/über"), "is_absolute")
+        assert_false(is_absolute("über"), "is_absolute, relative")
+    })
+
     suite_test(s, "documented differences from posixpath", || {
         assert_eq(normalize(""), "", "posixpath.normpath('') is '.'")
         assert_eq(normalize("//a"), "/a", "posixpath keeps a leading //")

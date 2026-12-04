@@ -60,6 +60,19 @@ SEED_PATHS = [
     "/a/b/c.d/e.f",
     "src/lib/../main.crush",
     "a/b/c/",
+    # Non-ASCII: str.len is byte-based and str.substring slices bytes, so
+    # these catch any index that was computed in bytes (crush-ast#632).
+    "#über",
+    "über/日本語",
+    "日本語/ファイル.txt",
+    "🎉/x.tar.gz",
+    "dir/é",
+    "aé",
+    "ü.",
+    "/über/日本語/..",
+    "日本語//./a/../b",
+    "/über/🎉.txt",
+    "emoji🎉dir/🙂🙂/f.tar.gz",
 ]
 
 SEGMENTS = ["", ".", "..", "a", "b.c", "d.d", "/"]
@@ -196,7 +209,7 @@ def main():
 
     paths = list(SEED_PATHS)
     seen = set(paths)
-    while len(paths) < 40:
+    while len(paths) < len(SEED_PATHS) + 20:
         candidate = random_path(rng)
         if candidate in seen:
             continue

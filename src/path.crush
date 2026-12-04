@@ -19,12 +19,42 @@
 // the deliberate differences listed in the README: normalize("") is "", and a
 // run of leading slashes is one root. Paths containing ".." are handled
 // lexically; nothing is resolved against a working directory.
+//
+// Everything works on CHARACTERS, never on byte offsets: str.len counts bytes
+// and str.substring slices bytes (and aborts the process when an index lands
+// inside a multi-byte character, crush-ast#632), so indexing is done on the
+// array from str.char_at and text is rebuilt by joining it.
 // ============================================================================
 
-fn last_slash(p) {
-    let i = str.len(p) - 1
+fn chars_of(s) {
+    let out = []
+    let i = 0
+    while true {
+        let ch = str.char_at(s, i)
+        if ch == "" {
+            break
+        }
+        out.push(ch)
+        i = i + 1
+    }
+    return out
+}
+
+fn text_of(cs) {
+    return str.join(cs, "")
+}
+
+fn slice_text(cs, from, to) {
+    if from >= to {
+        return ""
+    }
+    return text_of(cs[from:to])
+}
+
+fn last_index(cs, ch) {
+    let i = len(cs) - 1
     while i >= 0 {
-        if str.char_at(p, i) == "/" {
+        if cs[i] == ch {
             return i
         }
         i = i - 1
@@ -32,26 +62,32 @@ fn last_slash(p) {
     return -1
 }
 
-fn all_slashes(text) {
-    let n = str.len(text)
-    if n == 0 {
+fn all_slashes(cs) {
+    if len(cs) == 0 {
         return false
     }
-    let i = 0
-    while i < n {
-        if str.char_at(text, i) != "/" {
+    for i in 0..len(cs) {
+        if cs[i] != "/" {
             return false
         }
-        i = i + 1
     }
     return true
 }
 
-pub fn is_absolute(p) {
-    if str.len(p) == 0 {
+fn ends_with_slash(s) {
+    let cs = chars_of(s)
+    if len(cs) == 0 {
         return false
     }
-    return str.char_at(p, 0) == "/"
+    return cs[len(cs) - 1] == "/"
+}
+
+pub fn is_absolute(p) {
+    let cs = chars_of(p)
+    if len(cs) == 0 {
+        return false
+    }
+    return cs[0] == "/"
 }
 
 pub fn join(a, b) {
@@ -61,7 +97,7 @@ pub fn join(a, b) {
     if a == "" {
         return b
     }
-    if str.char_at(a, str.len(a) - 1) == "/" {
+    if ends_with_slash(a) {
         return a + b
     }
     return a + "/" + b
@@ -70,31 +106,33 @@ pub fn join(a, b) {
 // posixpath.normpath, except that "" stays "" and a leading run of slashes is
 // a single root.
 pub fn normalize(p) {
-    let n = str.len(p)
+    let cs = chars_of(p)
+    let n = len(cs)
     if n == 0 {
         return ""
     }
-    let absolute = str.char_at(p, 0) == "/"
+    let absolute = cs[0] == "/"
     let comps = []
     let i = 0
     while i < n {
-        while i < n && str.char_at(p, i) == "/" {
+        while i < n && cs[i] == "/" {
             i = i + 1
         }
-        let start = i
-        while i < n && str.char_at(p, i) != "/" {
+        let seg = []
+        while i < n && cs[i] != "/" {
+            seg.push(cs[i])
             i = i + 1
         }
-        if start < i {
-            let seg = str.substring(p, start, i)
-            if seg == ".." {
+        if len(seg) > 0 {
+            let name = text_of(seg)
+            if name == ".." {
                 if len(comps) > 0 && comps[len(comps) - 1] != ".." {
                     comps = comps[0:len(comps) - 1]
                 } else if not absolute {
                     comps.push("..")
                 }
-            } else if seg != "." {
-                comps.push(seg)
+            } else if name != "." {
+                comps.push(name)
             }
         }
     }
@@ -113,20 +151,21 @@ pub fn normalize(p) {
 
 // posixpath.split: the head keeps no trailing slash, except for the root.
 pub fn split(p) {
-    let n = str.len(p)
-    let cut = last_slash(p) + 1
-    let head = str.substring(p, 0, cut)
-    let tail = str.substring(p, cut, n)
+    let cs = chars_of(p)
+    let n = len(cs)
+    let cut = last_index(cs, "/") + 1
+    let head = cs[0:cut]
+    let head_text = ""
     if all_slashes(head) {
-        head = "/"
+        head_text = "/"
     } else {
-        let h = str.len(head)
-        while h > 0 && str.char_at(head, h - 1) == "/" {
+        let h = len(head)
+        while h > 0 && head[h - 1] == "/" {
             h = h - 1
         }
-        head = str.substring(head, 0, h)
+        head_text = slice_text(cs, 0, h)
     }
-    return {"dir": head, "base": tail}
+    return {"dir": head_text, "base": slice_text(cs, cut, n)}
 }
 
 pub fn dirname(p) {
@@ -139,29 +178,22 @@ pub fn basename(p) {
 
 // posixpath.splitext: a leading dot is part of the name, not an extension.
 pub fn splitext(p) {
-    let sep = last_slash(p)
-    let n = str.len(p)
-    let dot = -1
-    let i = n - 1
-    while i >= 0 {
-        if str.char_at(p, i) == "." {
-            dot = i
-            break
-        }
-        i = i - 1
-    }
+    let cs = chars_of(p)
+    let n = len(cs)
+    let sep = last_index(cs, "/")
+    let dot = last_index(cs, ".")
     if dot > sep {
         let j = sep + 1
-        let found = false
+        let name_seen = false
         while j < dot {
-            if str.char_at(p, j) != "." {
-                found = true
+            if cs[j] != "." {
+                name_seen = true
                 break
             }
             j = j + 1
         }
-        if found {
-            return {"root": str.substring(p, 0, dot), "ext": str.substring(p, dot, n)}
+        if name_seen {
+            return {"root": slice_text(cs, 0, dot), "ext": slice_text(cs, dot, n)}
         }
     }
     return {"root": p, "ext": ""}
@@ -175,6 +207,23 @@ pub fn stem(p) {
     return splitext(p).root
 }
 
+// Split on "/" by character, so a multi-byte name never shifts an index.
+fn split_on_slash(s) {
+    let cs = chars_of(s)
+    let out = []
+    let seg = []
+    for i in 0..len(cs) {
+        if cs[i] == "/" {
+            out.push(text_of(seg))
+            seg = []
+        } else {
+            seg.push(cs[i])
+        }
+    }
+    out.push(text_of(seg))
+    return out
+}
+
 // Normalized segments plus absoluteness; "." and "" have no segments.
 fn path_segments(p) {
     let norm = normalize(p)
@@ -185,9 +234,10 @@ fn path_segments(p) {
     }
     let body = norm
     if absolute {
-        body = str.substring(norm, 1, str.len(norm))
+        let norm_chars = chars_of(norm)
+        body = slice_text(norm_chars, 1, len(norm_chars))
     }
-    let parts = str.split(body, "/")
+    let parts = split_on_slash(body)
     for i in 0..len(parts) {
         if parts[i] != "" {
             segs.push(parts[i])
@@ -230,25 +280,27 @@ pub fn relative(from, to) {
 
 // pathlib's parts: "/" first for an absolute path, "." dropped, ".." kept.
 pub fn components(p) {
-    let n = str.len(p)
+    let cs = chars_of(p)
+    let n = len(cs)
     let out = []
-    let absolute = n > 0 && str.char_at(p, 0) == "/"
+    let absolute = n > 0 && cs[0] == "/"
     if absolute {
         out.push("/")
     }
     let i = 0
     while i < n {
-        while i < n && str.char_at(p, i) == "/" {
+        while i < n && cs[i] == "/" {
             i = i + 1
         }
-        let start = i
-        while i < n && str.char_at(p, i) != "/" {
+        let seg = []
+        while i < n && cs[i] != "/" {
+            seg.push(cs[i])
             i = i + 1
         }
-        if start < i {
-            let seg = str.substring(p, start, i)
-            if seg != "." {
-                out.push(seg)
+        if len(seg) > 0 {
+            let name = text_of(seg)
+            if name != "." {
+                out.push(name)
             }
         }
     }

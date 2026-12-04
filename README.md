@@ -81,6 +81,13 @@ disappear, `..` is kept, and an absolute path starts with `/`.
 `relative` normalizes both sides, drops the shared prefix and walks up with
 `..`; equal paths give `.`.
 
+All indexing is by **character**, not by byte: Crush's `str.len` counts bytes
+while `str.char_at` counts characters, and `str.substring` slices bytes and
+aborts the process when an index lands inside a multi-byte character
+(crush-ast#632). Every function here works on the array returned by
+`str.char_at`, so `über`, `日本語` and emoji are split, sliced and compared
+correctly; the parity table includes such paths.
+
 ## Differences from Python
 
 The tests compare against `posixpath`; these are the deliberate differences,
